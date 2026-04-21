@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>正方形ABCDと点P</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Helvetica Neue', 'Hiragino Sans', sans-serif;
+    background: #0f0f13;
+    color: #e8e4d9;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px;
+  }
+  h1 {
+    font-size: 15px;
+    font-weight: 400;
+    letter-spacing: 0.12em;
+    color: #888;
+    margin-bottom: 20px;
+    text-transform: uppercase;
+  }
+  #controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    padding: 7px 16px;
+    border-radius: 4px;
+    border: 1px solid #333;
+    background: #1a1a22;
+    color: #c0bdb4;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  button:hover { background: #26262f; border-color: #555; color: #e8e4d9; }
+  button.active { background: #1d3d5e; border-color: #2a6da8; color: #7ab8f5; }
+  .stat {
+    font-size: 12px;
+    color: #555;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.04em;
+  }
+  .stat span { color: #9ab; font-weight: 500; }
+  #formula-box {
+    font-size: 11.5px;
+    color: #666;
+    background: #141418;
+    border: 1px solid #222;
+    border-radius: 6px;
+    padding: 10px 16px;
+    margin-bottom: 16px;
+    line-height: 2;
+    max-width: 700px;
+    width: 100%;
+  }
+  #formula-box .fline { display: block; }
+  #formula-box .fline.highlight { color: #7ab8f5; }
+  #main {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+    width: 100%;
+    max-width: 720px;
+  }
+  canvas { display: block; border-radius: 8px; }
+  #geo { background: #141418; border: 1px solid #222; flex-shrink: 0; }
+  #graph { background: #141418; border: 1px solid #222; flex: 1; }
+</style>
+</head>
+<body>
+<h1>正方形 ABCD と点 P の運動</h1>
+<div id="controls">
+  <button id="btn-mode">(1) △ABP の面積</button>
+  <button id="btn-play">▶ 開始</button>
+  <button id="btn-reset">↺ リセット</button>
+  <span class="stat">t = <span id="t-val">0.00</span> s</span>
+  <span class="stat">S = <span id="s-val">0.0000</span></span>
+</div>
+<div id="formula-box"></div>
+<div id="main">
+  <canvas id="geo" width="270" height="270"></canvas>
+  <canvas id="graph" width="350" height="270"></canvas>
+</div>
+
+<script>
+const gC = document.getElementById('geo').getContext('2d');
+const gR = document.getElementById('graph').getContext('2d');
+const btnMode = document.getElementById('btn-mode');
+const btnPlay = document.getElementById('btn-play');
+const btnReset = document.getElementById('btn-reset');
+const tVal = document.getElementById('t-val');
+const sVal = document.getElementById('s-val');
+const fBox = document.getElementById('formula-box');
+
+let mode = 1, running = false, t = 0, animId = null, lastTs = null;
+const SPEED = 0.4, P = 4;
+
+const pad = 38, sz = 270 - 2*pad;
+
+function vx(name) {
+  return { A:[pad,pad+sz], B:[pad+sz,pad+sz], C:[pad+sz,pad], D:[pad,pad] }[name];
+}
+
+function getPt(t) {
+  const tt = ((t%P)+P)%P;
+  const x0=pad, y0=pad+sz, s=sz;
+  if(tt<1) return [x0+tt*s, y0];
+  if(tt<2) return [x0+s, y0-(tt-1)*s];
+  if(tt<3) return [x0+s-(tt-2)*s, y0-s];
+  return [x0, y0-s+(tt-3)*s];
+}
+
+// (1) 正しい公式
+// 底辺AB=1, 高さ = P の AB からの垂直距離
+// AB は y = pad+sz の水平線。高さ = |(py - (pad+sz))| / sz
+// 0<=t<1: PはAB上 → 高さ0 → S=0
+// 1<=t<2: PはBC上 → 高さ=(t-1) → S=(t-1)/2
+// 2<=t<3: PはCD上 → 高さ=1 → S=1/2
+// 3<=t<4: PはDA上 → 高さ=(4-t) → S=(4-t)/2
+function area1(t) {
+  const tt = ((t%P)+P)%P;
+  if(tt<1) return 0;
+  if(tt<2) return (tt-1)/2;
+  if(tt<3) return 0.5;
+  return (4-tt)/2;
+}
+
+// (2) |AP|^2 (辺の長さを1に正規化)
+function area2(t) {
+  const A = vx('A'), pt = getPt(t);
+  const dx=(pt[0]-A[0])/sz, dy=(pt[1]-A[1])/sz;
+  return dx*dx+dy*dy;
+}
+
+function getArea(t) { return mode===1 ? area1(t) : area2(t); }
+
+const formulas = {
+  1: [
+    { t:'(1) △ABP の面積  S(t)', h:false },
+    { t:'0 ≤ t < 1  （P が AB 上）:  S = 0', h:false },
+    { t:'1 ≤ t < 2  （P が BC 上）:  S = (t − 1) / 2', h:false },
+    { t:'2 ≤ t < 3  （P が CD 上）:  S = 1/2', h:false },
+    { t:'3 ≤ t < 4  （P が DA 上）:  S = (4 − t) / 2', h:false },
+  ],
+  2: [
+    { t:'(2) AP を 1 辺とする正方形の面積  S(t) = |AP|²', h:false },
+    { t:'0 ≤ t < 1:  S = t²', h:false },
+    { t:'1 ≤ t < 2:  S = 1 + (t − 1)²', h:false },
+    { t:'2 ≤ t < 3:  S = (t − 1)² + (t − 2)²', h:false },
+    { t:'3 ≤ t < 4:  S = (t − 3)² + 1', h:false },
+  ]
+};
+
+function updateFormula(tt) {
+  const lines = formulas[mode];
+  fBox.innerHTML = '';
+  lines.forEach((l, i) => {
+    const span = document.createElement('span');
+    span.className = 'fline';
+    span.textContent = l.t;
+    // highlight current segment
+    if(i > 0) {
+      const seg = i - 1; // 0-indexed segment
+      const cur = ((tt%P)+P)%P;
+      if(Math.floor(cur) === seg) span.classList.add('highlight');
+    }
+    fBox.appendChild(span);
+  });
+}
+
+const hist = [];
+
+function drawGeo(t) {
+  const W=270, H=270;
+  gC.clearRect(0,0,W,H);
+  const A=vx('A'),B=vx('B'),C=vx('C'),D=vx('D'),Pt=getPt(t);
+  const tt=((t%P)+P)%P;
+
+  // square
+  gC.strokeStyle='rgba(255,255,255,0.18)';
+  gC.lineWidth=1.5;
+  gC.beginPath();
+  gC.moveTo(...A);gC.lineTo(...B);gC.lineTo(...C);gC.lineTo(...D);gC.closePath();
+  gC.stroke();
+
+  // vertex labels
+  const off={A:[-16,14],B:[7,14],C:[7,-5],D:[-16,-5]};
+  gC.font='500 13px sans-serif';
+  gC.fillStyle='#888';
+  ['A','B','C','D'].forEach(n=>{
+    const p=vx(n);
+    gC.fillText(n, p[0]+off[n][0], p[1]+off[n][1]);
+  });
+
+  if(mode===1) {
+    // triangle ABP
+    gC.fillStyle='rgba(42,109,168,0.35)';
+    gC.strokeStyle='#2a6da8';
+    gC.lineWidth=1.5;
+    gC.beginPath();
+    gC.moveTo(...A);gC.lineTo(...B);gC.lineTo(...Pt);gC.closePath();
+    gC.fill();gC.stroke();
+  } else {
+    // square on AP
+    const Av=vx('A');
+    const dx=Pt[0]-Av[0], dy=Pt[1]-Av[1];
+    const len=Math.sqrt(dx*dx+dy*dy);
+    if(len>1){
+      const ux=dx/len,uy=dy/len;
+      const px=-uy*len, py=ux*len;
+      const sq=[[Av[0],Av[1]],[Pt[0],Pt[1]],[Pt[0]+px,Pt[1]+py],[Av[0]+px,Av[1]+py]];
+      gC.fillStyle='rgba(15,110,86,0.3)';
+      gC.strokeStyle='#0F6E56';
+      gC.lineWidth=1.5;
+      gC.beginPath();
+      gC.moveTo(...sq[0]);
+      sq.slice(1).forEach(p=>gC.lineTo(...p));
+      gC.closePath();
+      gC.fill();gC.stroke();
+    }
+  }
+
+  // Point P
+  gC.beginPath();
+  gC.arc(...Pt,5,0,Math.PI*2);
+  gC.fillStyle= mode===1 ? '#e8813a' : '#1D9E75';
+  gC.fill();
+  gC.font='500 12px sans-serif';
+  gC.fillStyle='#aaa';
+  gC.fillText('P', Pt[0]+8, Pt[1]-4);
+}
+
+function drawGraph(t) {
+  const W=350,H=270;
+  const lp=48,rp=14,tp=16,bp=34;
+  const gw=W-lp-rp, gh=H-tp-bp;
+  gR.clearRect(0,0,W,H);
+
+  const maxY = mode===1 ? 0.6 : 2.3;
+  const yticks = mode===1 ? [0,0.1,0.2,0.3,0.4,0.5] : [0,0.5,1.0,1.5,2.0];
+
+  // grid
+  gR.strokeStyle='rgba(255,255,255,0.06)';
+  gR.lineWidth=0.5;
+  yticks.forEach(v=>{
+    const y=tp+gh-(v/maxY)*gh;
+    gR.beginPath();gR.moveTo(lp,y);gR.lineTo(lp+gw,y);gR.stroke();
+  });
+  [0,1,2,3,4].forEach(v=>{
+    const x=lp+(v/4)*gw;
+    gR.beginPath();gR.moveTo(x,tp);gR.lineTo(x,tp+gh);gR.stroke();
+  });
+
+  // axes
+  gR.strokeStyle='rgba(255,255,255,0.25)';
+  gR.lineWidth=0.8;
+  gR.beginPath();gR.moveTo(lp,tp);gR.lineTo(lp,tp+gh);gR.lineTo(lp+gw,tp+gh);gR.stroke();
+
+  // labels
+  gR.font='11px sans-serif';
+  gR.fillStyle='#555';
+  gR.textAlign='right';
+  yticks.forEach(v=>{
+    const y=tp+gh-(v/maxY)*gh;
+    gR.fillText(v.toFixed(1), lp-5, y+4);
+  });
+  gR.textAlign='center';
+  [0,1,2,3,4].forEach(v=>{
+    const x=lp+(v/4)*gw;
+    gR.fillText(v, x, tp+gh+14);
+  });
+  gR.fillText('t (s)', lp+gw/2, H-4);
+  gR.save();
+  gR.translate(11,tp+gh/2);
+  gR.rotate(-Math.PI/2);
+  gR.fillText('S', 0, 0);
+  gR.restore();
+
+  // curve
+  if(hist.length>1){
+    gR.beginPath();
+    gR.strokeStyle= mode===1 ? '#2a6da8' : '#0F6E56';
+    gR.lineWidth=2;
+    hist.forEach((p,i)=>{
+      const x=lp+(p[0]/4)*gw;
+      const y=tp+gh-(Math.min(p[1],maxY)/maxY)*gh;
+      if(i===0) gR.moveTo(x,y); else gR.lineTo(x,y);
+    });
+    gR.stroke();
+  }
+
+  // current dot
+  const cur=getArea(t);
+  const tt2=((t%P)+P)%P;
+  const cx=lp+(tt2/4)*gw;
+  const cy=tp+gh-(Math.min(cur,maxY)/maxY)*gh;
+  gR.beginPath();
+  gR.arc(cx,cy,4.5,0,Math.PI*2);
+  gR.fillStyle= mode===1 ? '#e8813a' : '#1D9E75';
+  gR.fill();
+}
+
+function tick(ts){
+  if(!lastTs) lastTs=ts;
+  const dt=(ts-lastTs)/1000;
+  lastTs=ts;
+  t=Math.min(t+dt*SPEED, P);
+  const tt=((t%P)+P)%P;
+  const area=getArea(t);
+  hist.push([tt, area]);
+  tVal.textContent=tt.toFixed(2);
+  sVal.textContent=area.toFixed(4);
+  updateFormula(tt);
+  drawGeo(t);
+  drawGraph(t);
+  if(t<P){ animId=requestAnimationFrame(tick); }
+  else { running=false; btnPlay.textContent='▶ 開始'; btnPlay.classList.remove('active'); }
+}
+
+function reset(){
+  if(animId) cancelAnimationFrame(animId);
+  running=false; t=0; lastTs=null; hist.length=0;
+  btnPlay.textContent='▶ 開始'; btnPlay.classList.remove('active');
+  tVal.textContent='0.00'; sVal.textContent='0.0000';
+  updateFormula(0); drawGeo(0); drawGraph(0);
+}
+
+btnMode.addEventListener('click',()=>{
+  mode=mode===1?2:1;
+  btnMode.textContent=mode===1?'(1) △ABP の面積':'(2) AP を辺とする正方形';
+  reset();
+});
+btnPlay.addEventListener('click',()=>{
+  if(running){
+    cancelAnimationFrame(animId); running=false; lastTs=null;
+    btnPlay.textContent='▶ 開始'; btnPlay.classList.remove('active');
+  } else {
+    if(t>=P){ t=0; hist.length=0; lastTs=null; }
+    running=true; btnPlay.textContent='⏸ 停止'; btnPlay.classList.add('active');
+    lastTs=null; animId=requestAnimationFrame(tick);
+  }
+});
+btnReset.addEventListener('click', reset);
+
+reset();
+</script>
+</body>
+</html>
